@@ -160,9 +160,9 @@ const scaleUnits: { logMeters: number; label: string; ref: string }[] = [
   { logMeters: 8, label: '100,000 km', ref: 'Quarter way to Moon' },
   { logMeters: 7, label: '10,000 km', ref: 'Earth diameter' },
   { logMeters: 6, label: '1,000 km', ref: 'Length of France' },
-  { logMeters: 5, label: '100 km', ref: '1 hour highway drive' },
+  { logMeters: 5, label: '100 km', ref: 'Kármán line (edge of space)' },
   { logMeters: 4, label: '10 km', ref: 'Jet cruising altitude' },
-  { logMeters: 3, label: '1 km', ref: '3–4 city blocks' },
+  { logMeters: 3, label: '1 km', ref: '~10 city blocks' },
   { logMeters: 2, label: '100 m', ref: 'Football pitch' },
   { logMeters: 1, label: '10 m', ref: 'City bus length' },
   { logMeters: 0, label: '1 m', ref: 'Human stride' },
@@ -174,24 +174,24 @@ const scaleUnits: { logMeters: number; label: string; ref: string }[] = [
   { logMeters: -6, label: '1 μm', ref: 'Bacterium' },
   { logMeters: -7, label: '100 nm', ref: 'Virus particle' },
   { logMeters: -8, label: '10 nm', ref: 'Cell membrane' },
-  { logMeters: -9, label: '1 nm', ref: 'DNA helix width' },
-  { logMeters: -10, label: '100 pm', ref: 'Carbon atom' },
-  { logMeters: -11, label: '10 pm', ref: 'X-ray wavelength' },
+  { logMeters: -9, label: '1 nm', ref: 'Small molecule (~half DNA width)' },
+  { logMeters: -10, label: '100 pm', ref: 'Hydrogen atom diameter' },
+  { logMeters: -11, label: '10 pm', ref: 'Hard X-ray wavelength' },
   { logMeters: -12, label: '1 pm', ref: 'Gamma-ray wavelength' },
-  { logMeters: -13, label: '100 fm', ref: '10× atomic nucleus' },
+  { logMeters: -13, label: '100 fm', ref: '~10× atomic nucleus' },
   { logMeters: -14, label: '10 fm', ref: 'Heavy atomic nucleus' },
-  { logMeters: -15, label: '1 fm', ref: 'Proton radius' },
-  { logMeters: -16, label: '100 am', ref: 'Quark scale' },
-  { logMeters: -17, label: '10 am', ref: 'Weak force range' },
-  { logMeters: -18, label: '1 am', ref: 'Electron scale' },
-  { logMeters: -19, label: '100 zm', ref: 'LHC resolution' },
-  { logMeters: -20, label: '10 zm', ref: 'Subatomic regime' },
-  { logMeters: -21, label: '1 zm', ref: 'Neutrino scale' },
+  { logMeters: -15, label: '1 fm', ref: 'Proton radius (~0.84 fm)' },
+  { logMeters: -16, label: '100 am', ref: '~0.1× proton radius' },
+  { logMeters: -17, label: '10 am', ref: '100× smaller than a proton' },
+  { logMeters: -18, label: '1 am', ref: 'Weak force range (W/Z boson)' },
+  { logMeters: -19, label: '100 zm', ref: 'TeV collider probe scale' },
+  { logMeters: -20, label: '10 zm', ref: 'LHC resolution limit' },
+  { logMeters: -21, label: '1 zm', ref: 'Beyond current colliders' },
   { logMeters: -24, label: '1 ym', ref: 'Yoctometer' },
   { logMeters: -27, label: '1 rm', ref: 'Rontometer' },
   { logMeters: -30, label: '1 qm', ref: 'Quectometer' },
-  { logMeters: -33, label: '10⁻³³ m', ref: 'Spacetime foam' },
-  { logMeters: -35, label: '1 ℓ_P', ref: 'Planck length' },
+  { logMeters: -33, label: '10⁻³³ m', ref: 'Approaching Planck scale' },
+  { logMeters: -35, label: '1 ℓ_P', ref: 'Planck length (1.6 × 10⁻³⁵ m)' },
 ]
 
 const currentScaleExp = computed(() => Math.round(Math.log10(110) - log10PixelsPerMeter.value))
@@ -463,9 +463,51 @@ function drawScene() {
   // 6. Black Hole + Continuous Relativistic Accretion Halo + Photon Ring (no boolean pop!)
   const breathe = 0.94 + 0.06 * Math.sin(ambientPhase)
 
+  // Helper: smoothstep from 1 -> 0 over [edge0, edge1]
+  const smoothFadeOut = (val: number, edge0: number, edge1: number) => {
+    if (val <= edge0) return 1
+    if (val >= edge1) return 0
+    const t = (val - edge0) / (edge1 - edge0)
+    return 1 - t * t * (3 - 2 * t)
+  }
+
+  // Wide outer gravitational-lens corona: fades smoothly by zoom level (no radius cutoff!)
+  const coronaFade = smoothFadeOut(displayedLogZoom.value, 0.8, 3.6)
+  if (coronaFade > 0.002 && displayedLogZoom.value < 4.2) {
+    const coronaOuter = radius * 4.4
+    const coronaGrad = ctx.createRadialGradient(centerX, centerY, radius * 0.96, centerX, centerY, coronaOuter)
+    coronaGrad.addColorStop(0, `rgba(255, 245, 220, ${(0.85 * breathe * coronaFade).toFixed(4)})`)
+    coronaGrad.addColorStop(0.035, `rgba(251, 191, 36, ${(0.62 * breathe * coronaFade).toFixed(4)})`)
+    coronaGrad.addColorStop(0.12, `rgba(234, 88, 12, ${(0.3 * breathe * coronaFade).toFixed(4)})`)
+    coronaGrad.addColorStop(0.34, `rgba(154, 52, 18, ${(0.1 * breathe * coronaFade).toFixed(4)})`)
+    coronaGrad.addColorStop(0.7, `rgba(67, 20, 7, ${(0.025 * coronaFade).toFixed(4)})`)
+    coronaGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
+
+    ctx.fillStyle = coronaGrad
+    ctx.fillRect(0, 0, w, h)
+  }
+
+  // Subtle tilted relativistic accretion disk ellipse: smoothstep fade from 1x -> ~150x
+  const diskFade = smoothFadeOut(displayedLogZoom.value, 0.1, 2.2)
+  if (diskFade > 0.002 && displayedLogZoom.value < 4.2) {
+    ctx.save()
+    ctx.translate(centerX, centerY)
+    ctx.rotate(-0.18)
+    ctx.scale(1, 0.24)
+    const diskGrad = ctx.createRadialGradient(0, 0, radius * 1.15, 0, 0, radius * 3.6)
+    diskGrad.addColorStop(0, 'rgba(255, 237, 213, 0)')
+    diskGrad.addColorStop(0.15, `rgba(254, 215, 170, ${(0.45 * diskFade * breathe).toFixed(4)})`)
+    diskGrad.addColorStop(0.42, `rgba(251, 146, 60, ${(0.22 * diskFade * breathe).toFixed(4)})`)
+    diskGrad.addColorStop(1, 'rgba(154, 52, 18, 0)')
+    ctx.fillStyle = diskGrad
+    ctx.beginPath()
+    ctx.arc(0, 0, radius * 3.6, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  // Event horizon interior & crisp golden photon rim
   if (displayedLogZoom.value >= 4.2) {
-    // At zoom >= 10^4.2x, arc sagitta is < 0.02px (visually flat vertical line).
-    // No artificial fixed-width plasma pop here — just the crisp horizon edge & interior.
     ctx.fillStyle = '#000000'
     ctx.fillRect(0, 0, HORIZON_EDGE_X, h)
 
@@ -480,52 +522,11 @@ function drawScene() {
     ctx.stroke()
     ctx.restore()
   } else {
-    // Wide outer gravitational-lens corona (smoothly scales & fades as you zoom past it)
-    const coronaOuter = radius * 4.4
-    const coronaFade = displayedLogZoom.value > 2.8
-      ? Math.max(0, 1 - (displayedLogZoom.value - 2.8) / 1.4)
-      : 1
-    if (coronaFade > 0.01 && coronaOuter < w * 20) {
-      const coronaGrad = ctx.createRadialGradient(centerX, centerY, radius * 0.96, centerX, centerY, coronaOuter)
-      coronaGrad.addColorStop(0, `rgba(255, 245, 220, ${(0.85 * breathe * coronaFade).toFixed(3)})`)
-      coronaGrad.addColorStop(0.035, `rgba(251, 191, 36, ${(0.62 * breathe * coronaFade).toFixed(3)})`)
-      coronaGrad.addColorStop(0.12, `rgba(234, 88, 12, ${(0.3 * breathe * coronaFade).toFixed(3)})`)
-      coronaGrad.addColorStop(0.34, `rgba(154, 52, 18, ${(0.1 * breathe * coronaFade).toFixed(3)})`)
-      coronaGrad.addColorStop(0.7, `rgba(67, 20, 7, ${(0.025 * coronaFade).toFixed(3)})`)
-      coronaGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
-
-      ctx.fillStyle = coronaGrad
-      ctx.beginPath()
-      ctx.arc(centerX, centerY, coronaOuter, 0, Math.PI * 2)
-      ctx.fill()
-    }
-
-    // Subtle tilted relativistic accretion disk ellipse (macroscopic scale)
-    if (displayedLogZoom.value < 1.8) {
-      const diskFade = Math.max(0, 1 - displayedLogZoom.value / 1.8)
-      ctx.save()
-      ctx.translate(centerX, centerY)
-      ctx.rotate(-0.18)
-      ctx.scale(1, 0.24)
-      const diskGrad = ctx.createRadialGradient(0, 0, radius * 1.15, 0, 0, radius * 3.6)
-      diskGrad.addColorStop(0, 'rgba(255, 237, 213, 0)')
-      diskGrad.addColorStop(0.15, `rgba(254, 215, 170, ${(0.45 * diskFade * breathe).toFixed(3)})`)
-      diskGrad.addColorStop(0.42, `rgba(251, 146, 60, ${(0.22 * diskFade * breathe).toFixed(3)})`)
-      diskGrad.addColorStop(1, 'rgba(154, 52, 18, 0)')
-      ctx.fillStyle = diskGrad
-      ctx.beginPath()
-      ctx.arc(0, 0, radius * 3.6, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.restore()
-    }
-
-    // Event horizon interior shadow
     ctx.fillStyle = '#000000'
     ctx.beginPath()
     ctx.arc(centerX, centerY, radius, 0, Math.PI * 2)
     ctx.fill()
 
-    // Razor-sharp golden photon ring
     ctx.save()
     ctx.shadowColor = 'rgba(251, 191, 36, 0.7)'
     ctx.shadowBlur = 10
