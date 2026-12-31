@@ -33,72 +33,58 @@ defineExpose({
 </script>
 
 <template>
-  <aside class="w-80 flex-none h-full bg-[#0b0d17] border-r border-white/[0.08] flex flex-col">
-    <!-- Header -->
-    <header class="px-5 py-4 border-b border-white/[0.08]">
+  <aside class="w-[292px] flex-none h-full bg-[#0a0c15] border-r border-white/[0.06] flex flex-col">
+    <!-- Minimal Header -->
+    <header class="px-5 pt-5 pb-4">
       <div class="flex items-center gap-2.5">
-        <div class="w-6 h-6 rounded-full bg-black border border-amber-400/50 shadow-[0_0_12px_rgba(251,191,36,0.35)] flex items-center justify-center">
-          <div class="w-2.5 h-2.5 rounded-full bg-black ring-1 ring-amber-300/60"></div>
-        </div>
-        <div>
-          <h1 class="text-sm font-semibold tracking-tight text-white">Frozen Stars</h1>
-          <p class="text-[11px] text-gray-500">Schwarzschild Horizon Simulator</p>
-        </div>
+        <div class="w-5 h-5 rounded-full bg-black ring-1 ring-amber-400/60 shadow-[0_0_10px_rgba(251,191,36,0.28)]"></div>
+        <h1 class="text-sm font-semibold tracking-tight text-white">Frozen Stars</h1>
       </div>
 
-      <!-- Physics Engine Switch -->
-      <div class="mt-3.5 flex items-center gap-2">
-        <span class="text-[10px] text-gray-500 uppercase tracking-widest font-medium">Engine</span>
-        <div class="flex-1 flex bg-white/[0.04] border border-white/[0.06] rounded-lg p-0.5">
-          <button
-            type="button"
-            @click="emit('update:physicsEngine', 'dramatic')"
-            :class="[
-              'flex-1 py-1 text-xs font-medium rounded-md transition-all cursor-pointer',
-              physicsEngine === 'dramatic'
-                ? 'bg-blue-500/90 text-white shadow-sm'
-                : 'text-gray-400 hover:text-gray-200'
-            ]"
-          >
-            Dramatic
-          </button>
-          <button
-            type="button"
-            @click="emit('update:physicsEngine', 'advanced')"
-            :class="[
-              'flex-1 py-1 text-xs font-medium rounded-md transition-all cursor-pointer',
-              physicsEngine === 'advanced'
-                ? 'bg-purple-500/90 text-white shadow-sm'
-                : 'text-gray-400 hover:text-gray-200'
-            ]"
-          >
-            Advanced
-          </button>
-        </div>
+      <!-- Segmented Engine Switch -->
+      <div class="mt-4 flex bg-white/[0.04] rounded-lg p-0.5">
+        <button
+          type="button"
+          @click="emit('update:physicsEngine', 'dramatic')"
+          :class="[
+            'flex-1 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer',
+            physicsEngine === 'dramatic'
+              ? 'bg-white/10 text-white'
+              : 'text-gray-500 hover:text-gray-300'
+          ]"
+        >
+          Dramatic
+        </button>
+        <button
+          type="button"
+          @click="emit('update:physicsEngine', 'advanced')"
+          :class="[
+            'flex-1 py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer',
+            physicsEngine === 'advanced'
+              ? 'bg-white/10 text-white'
+              : 'text-gray-500 hover:text-gray-300'
+          ]"
+        >
+          Advanced
+        </button>
       </div>
     </header>
 
     <!-- Scrollable content -->
-    <div class="flex-1 overflow-y-auto">
-      <!-- Simulation Section (placed at top for immediate access) -->
-      <div class="px-5 py-4 border-b border-white/[0.08]">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-[11px] font-semibold text-gray-400 uppercase tracking-[0.14em]">Simulation</h2>
-          <span class="text-[10px] text-gray-600 font-mono">Space · R</span>
-        </div>
-        <SimulationControls
-          ref="simControlsRef"
-          :tau-max="tauMax"
-          :current-n-tau="currentNTau"
-          :tau-to-seconds="tauToSeconds"
-          :reset-counter="resetCounter"
-          @update:current-n-tau="emit('update:currentNTau', $event)"
-          @update:is-running="emit('update:isRunning', $event)"
-          @reset="emit('reset')"
-        />
-      </div>
+    <div class="flex-1 overflow-y-auto px-5 pb-6 space-y-7">
+      <SimulationControls
+        ref="simControlsRef"
+        :tau-max="tauMax"
+        :current-n-tau="currentNTau"
+        :tau-to-seconds="tauToSeconds"
+        :reset-counter="resetCounter"
+        @update:current-n-tau="emit('update:currentNTau', $event)"
+        @update:is-running="emit('update:isRunning', $event)"
+        @reset="emit('reset')"
+      />
 
-      <!-- Parameters Section -->
+      <div class="h-px bg-white/[0.06]"></div>
+
       <Controls
         :mass="mass"
         :n-faller="nFaller"
