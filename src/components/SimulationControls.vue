@@ -4,21 +4,84 @@ import { timeScales } from '../engine/timescales'
 
 const props = defineProps<{
   tauMax: number
-  currentTau: number
+  currentNTau: number
   tauToSeconds: (tau: number) => number
+  resetCounter: number
 }>()
 
 const emit = defineEmits<{
-  'update:currentNTau': [value: number]  // Logarithmic time coordinate
-  'start': []
-  'stop': []
-  'skipToEnd': []
+  'update:currentNTau': [value: number]
+  'update:isRunning': [value: boolean]
+  'reset': []
 }>()
 
 const isRunning = ref<boolean>(false)
-const selectedSpeed = ref<string>('1us')
 const stopOneTickBefore = ref<boolean>(true)
 const autoDownscale = ref<boolean>(true)
+
+const TARGET_FPS = 30
+const FRAME_INTERVAL = 1000 / TARGET_FPS // 33.33ms per tick
+
+type SpeedOption = {
+  value: string
+  label: string
+  secondsPerTick: number
+}
+
+const speedOptions: SpeedOption[] = [
+  { value: '1e-81s', label: '10⁻⁸¹ s/tick', secondsPerTick: 1e-81 },
+  { value: '1e-78s', label: '10⁻⁷⁸ s/tick', secondsPerTick: 1e-78 },
+  { value: '1e-75s', label: '10⁻⁷⁵ s/tick', secondsPerTick: 1e-75 },
+  { value: '1e-72s', label: '10⁻⁷² s/tick', secondsPerTick: 1e-72 },
+  { value: '1e-69s', label: '10⁻⁶⁹ s/tick', secondsPerTick: 1e-69 },
+  { value: '1e-66s', label: '10⁻⁶⁶ s/tick', secondsPerTick: 1e-66 },
+  { value: '1e-63s', label: '10⁻⁶³ s/tick', secondsPerTick: 1e-63 },
+  { value: '1e-60s', label: '10⁻⁶⁰ s/tick', secondsPerTick: 1e-60 },
+  { value: '1e-57s', label: '10⁻⁵⁷ s/tick', secondsPerTick: 1e-57 },
+  { value: '1e-54s', label: '10⁻⁵⁴ s/tick', secondsPerTick: 1e-54 },
+  { value: '1e-51s', label: '10⁻⁵¹ s/tick', secondsPerTick: 1e-51 },
+  { value: '1e-48s', label: '10⁻⁴⁸ s/tick', secondsPerTick: 1e-48 },
+  { value: '1e-45s', label: '10⁻⁴⁵ s/tick (~Planck)', secondsPerTick: 1e-45 },
+  { value: '1e-42s', label: '10⁻⁴² s/tick', secondsPerTick: 1e-42 },
+  { value: '1e-39s', label: '10⁻³⁹ s/tick', secondsPerTick: 1e-39 },
+  { value: '1e-36s', label: '10⁻³⁶ s/tick', secondsPerTick: 1e-36 },
+  { value: '1e-33s', label: '10⁻³³ s/tick', secondsPerTick: 1e-33 },
+  { value: '1qs', label: '1 qs/tick (10⁻³⁰ s)', secondsPerTick: 1e-30 },
+  { value: '1rs', label: '1 rs/tick (10⁻²⁷ s)', secondsPerTick: 1e-27 },
+  { value: '1ys', label: '1 ys/tick (10⁻²⁴ s)', secondsPerTick: 1e-24 },
+  { value: '1zs', label: '1 zs/tick (10⁻²¹ s)', secondsPerTick: 1e-21 },
+  { value: '1as', label: '1 as/tick (10⁻¹⁸ s)', secondsPerTick: 1e-18 },
+  { value: '1fs', label: '1 fs/tick (10⁻¹⁵ s)', secondsPerTick: 1e-15 },
+  { value: '1ps', label: '1 ps/tick (10⁻¹² s)', secondsPerTick: 1e-12 },
+  { value: '1ns', label: '1 ns/tick (10⁻⁹ s)', secondsPerTick: 1e-9 },
+  { value: '1us', label: '1 μs/tick (10⁻⁶ s)', secondsPerTick: 1e-6 },
+  { value: '1ms', label: '1 ms/tick (10⁻³ s)', secondsPerTick: 1e-3 },
+  { value: '1s', label: '1 s/tick', secondsPerTick: 1 },
+  { value: '1m', label: '1 min/tick (60 s)', secondsPerTick: 60 },
+  { value: '1h', label: '1 hr/tick (3600 s)', secondsPerTick: 3600 },
+  { value: '1d', label: '1 day/tick (86400 s)', secondsPerTick: 86400 },
+  { value: '1min', label: 'Smooth Log (~1 min)', secondsPerTick: 0 },
+]
+
+// Pick a sensible default speed (~100-300 ticks to reach horizon margin)
+function pickDefaultSpeed(): string {
+  const maxSec = props.tauToSeconds(props.tauMax)
+  if (!Number.isFinite(maxSec) || maxSec <= 0) return '1us'
+  const targetSecPerTick = maxSec / 150
+  // Find largest option with secondsPerTick <= targetSecPerTick
+  let best = speedOptions[0]
+  for (const opt of speedOptions) {
+    if (opt.value === '1min') continue
+    if (opt.secondsPerTick <= targetSecPerTick) {
+      best = opt
+    } else {
+      break
+    }
+  }
+  return best.value
+}
+
+const selectedSpeed = ref<string>(pickDefaultSpeed())
 
 // When auto-downscale is enabled, stop-one-tick-before must also be enabled
 watch(autoDownscale, (enabled) => {
@@ -27,196 +90,135 @@ watch(autoDownscale, (enabled) => {
   }
 })
 
-const TARGET_FPS = 30
-const FRAME_INTERVAL = 250 / TARGET_FPS
+// Local mirror of currentNTau for smooth 30fps loop without prop latency
+const localNTau = ref<number>(props.currentNTau)
 
-// Logarithmic time coordinate (like the spatial n coordinate)
-// Maps [0, tauMax) to [0, infinity)
-// tau = tauMax * (1 - 10^(-n_tau))
-const currentNTau = ref<number>(0)
+watch(() => props.currentNTau, (val) => {
+  localNTau.value = val
+})
 
-// Convert linear tau to logarithmic n_tau
-function tauToNTau(tau: number, tauMax: number): number {
-  if (tau >= tauMax) return Infinity
-  if (tau <= 0) return 0
-  const fraction = 1 - tau / tauMax
-  if (fraction <= 0) return Infinity
-  return -Math.log10(fraction)
-}
+// Watch external resets (Reset button, mass/geometry/engine changes)
+watch(() => props.resetCounter, () => {
+  stop()
+  localNTau.value = 0
+  selectedSpeed.value = pickDefaultSpeed()
+})
 
-// Convert logarithmic n_tau to linear tau
-function nTauToTau(n: number, tauMax: number): number {
-  if (n === Infinity) return tauMax
-  const cappedN = Math.max(0, n)
-  const fraction = Math.pow(10, -cappedN)
-  return tauMax * (1 - fraction)
-}
-
-// Track whether we just made a local update (to avoid round-trip precision loss)
-let skipNextPropUpdate = false
-
-// Initialize n_tau from currentTau
-watch(() => props.currentTau, (newTau) => {
-  // Only update from prop if not running (during animation we control it)
-  // and if we didn't just make a local update (avoid round-trip precision loss)
-  if (!isRunning.value && !skipNextPropUpdate) {
-    const computedNTau = tauToNTau(newTau, props.tauMax)
-    // Only update if the computed value is finite and significantly different
-    // This prevents precision loss at extreme nTau values where tau ≈ tauMax
-    if (isFinite(computedNTau) || !isFinite(currentNTau.value)) {
-      currentNTau.value = computedNTau
-    }
+// Also pick a sensible speed if mass changes while at t=0 and not running
+watch(() => props.tauToSeconds(props.tauMax), () => {
+  if (!isRunning.value && localNTau.value === 0) {
+    selectedSpeed.value = pickDefaultSpeed()
   }
-  skipNextPropUpdate = false
-}, { immediate: true })
+})
 
-// Helper to emit nTau update while preventing watcher from overriding
-function emitNTauUpdate(nTau: number) {
-  skipNextPropUpdate = true
-  emit('update:currentNTau', nTau)
+function setRunning(val: boolean) {
+  isRunning.value = val
+  emit('update:isRunning', val)
 }
 
-type SpeedOption = { value: string; label: string; secondsPerTick: number; getNTauDelta: () => number }
-
-const speedOptions: SpeedOption[] = [
-  { value: '1e-81s', label: '10⁻⁸¹s/tick', secondsPerTick: 1e-81, getNTauDelta: () => computeNTauDelta(1e-81) },
-  { value: '1e-78s', label: '10⁻⁷⁸s/tick', secondsPerTick: 1e-78, getNTauDelta: () => computeNTauDelta(1e-78) },
-  { value: '1e-75s', label: '10⁻⁷⁵s/tick', secondsPerTick: 1e-75, getNTauDelta: () => computeNTauDelta(1e-75) },
-  { value: '1e-72s', label: '10⁻⁷²s/tick', secondsPerTick: 1e-72, getNTauDelta: () => computeNTauDelta(1e-72) },
-  { value: '1e-69s', label: '10⁻⁶⁹s/tick', secondsPerTick: 1e-69, getNTauDelta: () => computeNTauDelta(1e-69) },
-  { value: '1e-66s', label: '10⁻⁶⁶s/tick', secondsPerTick: 1e-66, getNTauDelta: () => computeNTauDelta(1e-66) },
-  { value: '1e-63s', label: '10⁻⁶³s/tick', secondsPerTick: 1e-63, getNTauDelta: () => computeNTauDelta(1e-63) },
-  { value: '1e-60s', label: '10⁻⁶⁰s/tick', secondsPerTick: 1e-60, getNTauDelta: () => computeNTauDelta(1e-60) },
-  { value: '1e-57s', label: '10⁻⁵⁷s/tick', secondsPerTick: 1e-57, getNTauDelta: () => computeNTauDelta(1e-57) },
-  { value: '1e-54s', label: '10⁻⁵⁴s/tick', secondsPerTick: 1e-54, getNTauDelta: () => computeNTauDelta(1e-54) },
-  { value: '1e-51s', label: '10⁻⁵¹s/tick', secondsPerTick: 1e-51, getNTauDelta: () => computeNTauDelta(1e-51) },
-  { value: '1e-48s', label: '10⁻⁴⁸s/tick', secondsPerTick: 1e-48, getNTauDelta: () => computeNTauDelta(1e-48) },
-  { value: '1e-45s', label: '10⁻⁴⁵s/tick (~Planck time)', secondsPerTick: 1e-45, getNTauDelta: () => computeNTauDelta(1e-45) },
-  { value: '1e-42s', label: '10⁻⁴²s/tick', secondsPerTick: 1e-42, getNTauDelta: () => computeNTauDelta(1e-42) },
-  { value: '1e-39s', label: '10⁻³⁹s/tick', secondsPerTick: 1e-39, getNTauDelta: () => computeNTauDelta(1e-39) },
-  { value: '1e-36s', label: '10⁻³⁶s/tick', secondsPerTick: 1e-36, getNTauDelta: () => computeNTauDelta(1e-36) },
-  { value: '1e-33s', label: '10⁻³³s/tick', secondsPerTick: 1e-33, getNTauDelta: () => computeNTauDelta(1e-33) },
-  { value: '1qs', label: '1qs/tick (quectosecond, 10⁻³⁰s)', secondsPerTick: 1e-30, getNTauDelta: () => computeNTauDelta(1e-30) },
-  { value: '1rs', label: '1rs/tick (rontosecond, 10⁻²⁷s)', secondsPerTick: 1e-27, getNTauDelta: () => computeNTauDelta(1e-27) },
-  { value: '1ys', label: '1ys/tick (yoctosecond, 10⁻²⁴s)', secondsPerTick: 1e-24, getNTauDelta: () => computeNTauDelta(1e-24) },
-  { value: '1zs', label: '1zs/tick (zeptosecond, 10⁻²¹s)', secondsPerTick: 1e-21, getNTauDelta: () => computeNTauDelta(1e-21) },
-  { value: '1as', label: '1as/tick (attosecond, 10⁻¹⁸s)', secondsPerTick: 1e-18, getNTauDelta: () => computeNTauDelta(1e-18) },
-  { value: '1fs', label: '1fs/tick (femtosecond, 10⁻¹⁵s)', secondsPerTick: 1e-15, getNTauDelta: () => computeNTauDelta(1e-15) },
-  { value: '1ps', label: '1ps/tick (picosecond, 10⁻¹²s)', secondsPerTick: 1e-12, getNTauDelta: () => computeNTauDelta(1e-12) },
-  { value: '1ns', label: '1ns/tick (nanosecond, 10⁻⁹s)', secondsPerTick: 1e-9, getNTauDelta: () => computeNTauDelta(1e-9) },
-  { value: '1us', label: '1μs/tick (microsecond, 10⁻⁶s)', secondsPerTick: 1e-6, getNTauDelta: () => computeNTauDelta(1e-6) },
-  { value: '1ms', label: '1ms/tick (millisecond, 10⁻³s)', secondsPerTick: 1e-3, getNTauDelta: () => computeNTauDelta(1e-3) },
-  { value: '1s', label: '1s/tick (second, 10⁰s)', secondsPerTick: 1, getNTauDelta: () => computeNTauDelta(1) },
-  { value: '1m', label: '1m/tick (minute, 60s)', secondsPerTick: 60, getNTauDelta: () => computeNTauDelta(60) },
-  { value: '1h', label: '1h/tick (hour, 3600s)', secondsPerTick: 3600, getNTauDelta: () => computeNTauDelta(3600) },
-  { value: '1d', label: '1d/tick (day, 86400s)', secondsPerTick: 86400, getNTauDelta: () => computeNTauDelta(86400) },
-  { value: '1min', label: 'Complete in 1min', secondsPerTick: 0, getNTauDelta: () => {
-    const totalTicks = 60 * TARGET_FPS
-    const finalNTau = 100  // Cap at n_tau = 20 (tau = tauMax * 0.999999999999999999)
-    return finalNTau / totalTicks
-  }},
-]
-
-// Find the next smaller timescale (previous in array since sorted smallest to largest)
 function getSmallerTimescale(currentValue: string): SpeedOption | null {
-  const currentIndex = speedOptions.findIndex(o => o.value === currentValue)
-  if (currentIndex <= 0) return null  // Already at smallest or not found
-  // Skip the '1min' option when downscaling
-  const prevOption = speedOptions[currentIndex - 1]
-  if (prevOption.value === '1min') return null
-  return prevOption
+  const idx = speedOptions.findIndex(o => o.value === currentValue)
+  if (idx <= 0) return null
+  const prev = speedOptions[idx - 1]
+  if (prev.value === '1min') return null
+  return prev
 }
 
-// Compute the n_tau increment for a given time delta in seconds
-// Using log-space arithmetic to avoid precision loss at extreme scales
-function computeNTauDelta(secondsDelta: number): number {
-  // Convert seconds to tau units
-  const tauDelta = secondsDelta / props.tauToSeconds(1)
+function getStopNTau(option: SpeedOption): number {
+  if (!stopOneTickBefore.value) return 100
+  if (option.value === '1min') return 25
+  const secPerUnit = props.tauToSeconds(1)
+  if (secPerUnit <= 0) return 20
+  const tauPerTick = option.secondsPerTick / secPerUnit
+  if (tauPerTick >= props.tauMax) return -1 // Tick is larger than total infall time
+  return Math.log10(props.tauMax / tauPerTick)
+}
 
-  if (currentNTau.value <= 0) {
-    // At start, use linear approximation
-    const derivative = props.tauMax * Math.LN10
-    return tauDelta / derivative
+function computeNTauDelta(option: SpeedOption, currentN: number): number {
+  if (option.value === '1min') {
+    const totalTicks = 60 * TARGET_FPS
+    return 25 / totalTicks
   }
 
-  // We want: newN such that tau(newN) = tau(currentN) + tauDelta
-  // tau = tauMax * (1 - 10^(-n))
-  // tau(currentN) + tauDelta = tauMax * (1 - 10^(-newN))
-  // 10^(-newN) = 1 - (tau(currentN) + tauDelta) / tauMax
-  //            = (tauMax - tau(currentN) - tauDelta) / tauMax
-  //            = 10^(-currentN) - tauDelta / tauMax
-  //
-  // Problem: this subtraction loses precision when both terms are tiny.
-  // Solution: work with the ratio tauDelta / (tauMax * 10^(-n))
-  //
-  // Let x = tauDelta / (tauMax * 10^(-n))
-  // Then: 10^(-newN) = 10^(-n) * (1 - x)
-  //       newN = n - log10(1 - x)
-  //       delta = -log10(1 - x)
-  //
-  // For small x: -log10(1-x) ≈ x / ln(10)
+  const secPerUnit = props.tauToSeconds(1)
+  if (secPerUnit <= 0 || props.tauMax <= 0) return 0
 
-  const x = tauDelta / (props.tauMax * Math.pow(10, -currentNTau.value))
+  const tauDelta = option.secondsPerTick / secPerUnit
+  // x = tauDelta / (tauMax * 10^(-n)) = (tauDelta / tauMax) * 10^n
+  const log10X = Math.log10(tauDelta / props.tauMax) + currentN
 
-  if (x >= 1) {
-    // Step would cross or reach horizon
-    return 100 - currentNTau.value
+  if (log10X >= 0) {
+    return 100 // Step reaches or crosses horizon
   }
 
+  const x = Math.pow(10, log10X)
   if (x < 1e-10) {
-    // Use Taylor approximation for small x: -log10(1-x) ≈ x / ln(10)
     return x / Math.LN10
   }
-
-  // General case
   return -Math.log10(1 - x)
 }
 
-const progress = computed(() => {
-  if (props.tauMax === 0) return 0
-  const currentTauFromN = nTauToTau(currentNTau.value, props.tauMax)
-  return (currentTauFromN / props.tauMax) * 100
-})
+// Find a fitting smaller timescale if current one is too coarse for currentNTau
+function findFittingSpeed(startValue: string, currentN: number): SpeedOption | null {
+  let idx = speedOptions.findIndex(o => o.value === startValue)
+  if (idx === -1) return null
+  if (speedOptions[idx].value === '1min') return speedOptions[idx]
 
-function formatTime(seconds: number): string {
-  if (seconds < 1e-15) return `${(seconds * 1e18).toFixed(2)}as`
-  if (seconds < 1e-12) return `${(seconds * 1e15).toFixed(2)}fs`
-  if (seconds < 1e-9) return `${(seconds * 1e12).toFixed(2)}ps`
-  if (seconds < 1e-6) return `${(seconds * 1e9).toFixed(2)}ns`
-  if (seconds < 1e-3) return `${(seconds * 1e6).toFixed(2)}μs`
-  if (seconds < 1) return `${(seconds * 1e3).toFixed(2)}ms`
-  if (seconds < 60) return `${seconds.toFixed(2)}s`
-  if (seconds < 3600) return `${(seconds / 60).toFixed(2)}m`
-  if (seconds < 86400) return `${(seconds / 3600).toFixed(2)}h`
-  if (seconds < 31536000) return `${(seconds / 86400).toFixed(2)}d`
-  const years = seconds / 31536000
-  if (years < 1e15) return `${years.toFixed(2)}y`
-  // Use scientific notation for very large values
-  return `${years.toExponential(2)}y`
+  while (idx >= 0) {
+    const opt = speedOptions[idx]
+    const stopN = getStopNTau(opt)
+    if (stopN > currentN + 1e-9) {
+      return opt
+    }
+    idx--
+  }
+  return null
 }
 
-const currentTauComputed = computed(() => nTauToTau(currentNTau.value, props.tauMax))
+function nTauToTau(n: number, tauMax: number): number {
+  if (!Number.isFinite(n) || n > 308) return tauMax
+  const cappedN = Math.max(0, n)
+  return tauMax * (1 - Math.pow(10, -cappedN))
+}
+
+const currentTauComputed = computed(() => nTauToTau(localNTau.value, props.tauMax))
+
+const progress = computed(() => {
+  if (props.tauMax <= 0) return 0
+  return Math.min(100, Math.max(0, (currentTauComputed.value / props.tauMax) * 100))
+})
+
+// Dynamic max for the logarithmic n_tau scrubber
+const maxScrubNTau = computed(() => Math.max(20, Math.ceil(localNTau.value / 5) * 5))
+
+function formatTime(seconds: number): string {
+  if (!Number.isFinite(seconds)) return '∞'
+  if (seconds <= 0) return '0.00 s'
+  if (seconds < 1e-18) return `${seconds.toExponential(1)} s`
+  if (seconds < 1e-15) return `${(seconds * 1e18).toFixed(2)} as`
+  if (seconds < 1e-12) return `${(seconds * 1e15).toFixed(2)} fs`
+  if (seconds < 1e-9) return `${(seconds * 1e12).toFixed(2)} ps`
+  if (seconds < 1e-6) return `${(seconds * 1e9).toFixed(2)} ns`
+  if (seconds < 1e-3) return `${(seconds * 1e6).toFixed(2)} μs`
+  if (seconds < 1) return `${(seconds * 1e3).toFixed(2)} ms`
+  if (seconds < 60) return `${seconds.toFixed(2)} s`
+  if (seconds < 3600) return `${(seconds / 60).toFixed(2)} m`
+  if (seconds < 86400) return `${(seconds / 3600).toFixed(2)} h`
+  if (seconds < 31536000) return `${(seconds / 86400).toFixed(2)} d`
+  const years = seconds / 31536000
+  if (years < 1e6) return `${years.toFixed(2)} y`
+  return `${years.toExponential(2)} y`
+}
+
 const currentTimeFormatted = computed(() => formatTime(props.tauToSeconds(currentTauComputed.value)))
 const maxTimeFormatted = computed(() => formatTime(props.tauToSeconds(props.tauMax)))
 
-// Get the time scale reference for the selected speed
 const speedReference = computed(() => {
   const option = speedOptions.find(o => o.value === selectedSpeed.value)
   if (!option) return ''
-
-  if (option.value === '1min') {
-    return 'completes in ~1 minute'
-  }
-
-  // Get the tau delta and convert back to seconds
-  const nTauDelta = option.getNTauDelta()
-  const derivativeAtCurrent = props.tauMax * Math.LN10 * Math.pow(10, -currentNTau.value)
-  const tauDelta = nTauDelta * derivativeAtCurrent
-  const secondsPerTick = props.tauToSeconds(tauDelta)
-
-  // Find the appropriate time scale reference
-  const scale = timeScales.find(s => secondsPerTick < s.seconds * 10)
-  return scale ? `${scale.reference}` : ''
+  if (option.value === '1min') return 'Uniform logarithmic pace (~1 min to n_τ = 25)'
+  const scale = timeScales.find(s => option.secondsPerTick < s.seconds * 10)
+  return scale ? `1 tick ≈ ${scale.reference}` : ''
 })
 
 let animationFrameId: number | null = null
@@ -232,56 +234,50 @@ function animate(currentTime: number) {
   const elapsed = currentTime - lastTime
 
   if (elapsed >= FRAME_INTERVAL) {
-    const option = speedOptions.find(o => o.value === selectedSpeed.value)
+    let option = speedOptions.find(o => o.value === selectedSpeed.value)
     if (!option) {
-      console.warn('animate: no option found for', selectedSpeed.value)
       stop()
       return
     }
 
-    // Calculate the stop point in n_tau (exactly 1 tick before horizon)
-    let stopNTau: number
-    if (stopOneTickBefore.value) {
-      if (option.value === '1min') {
-        stopNTau = 20
-      } else {
-        // Direct log calculation to avoid floating-point precision loss
-        const tauPerTick = option.secondsPerTick / props.tauToSeconds(1)
-        if (tauPerTick >= props.tauMax) {
-          console.warn('animate: tauPerTick >= tauMax', tauPerTick, props.tauMax)
+    let stopNTau = getStopNTau(option)
+
+    // If current speed is already at/past stop point or too coarse, downscale if enabled
+    if (stopNTau <= localNTau.value + 1e-12) {
+      if (autoDownscale.value && stopOneTickBefore.value) {
+        const fitting = findFittingSpeed(selectedSpeed.value, localNTau.value)
+        if (fitting) {
+          selectedSpeed.value = fitting.value
+          option = fitting
+          stopNTau = getStopNTau(option)
+        } else {
           stop()
           return
         }
-        stopNTau = Math.log10(props.tauMax / tauPerTick)
+      } else {
+        stop()
+        return
       }
-    } else {
-      stopNTau = 100
     }
 
-    const nTauDelta = option.getNTauDelta()
-
-    if (!isFinite(nTauDelta) || nTauDelta <= 0) {
-      console.warn('animate: invalid nTauDelta', nTauDelta, 'at currentNTau', currentNTau.value)
+    const nTauDelta = computeNTauDelta(option, localNTau.value)
+    if (!Number.isFinite(nTauDelta) || nTauDelta <= 0) {
       stop()
       return
     }
 
-    let newNTau = currentNTau.value + nTauDelta
+    const newNTau = localNTau.value + nTauDelta
 
-    // Check if we've reached or passed the stopping point
-    if (newNTau >= stopNTau || !isFinite(newNTau)) {
-      // Take final step to exactly the stop point
-      if (currentNTau.value < stopNTau) {
-        currentNTau.value = stopNTau
-        emitNTauUpdate(stopNTau)
+    if (newNTau >= stopNTau || !Number.isFinite(newNTau)) {
+      if (localNTau.value < stopNTau) {
+        localNTau.value = stopNTau
+        emit('update:currentNTau', stopNTau)
       }
 
-      // If auto-downscale is enabled, switch to smaller timescale and continue
       if (autoDownscale.value && stopOneTickBefore.value) {
-        const smallerOption = getSmallerTimescale(selectedSpeed.value)
-        if (smallerOption) {
-          selectedSpeed.value = smallerOption.value
-          // Continue animation with new timescale (don't stop)
+        const smaller = getSmallerTimescale(selectedSpeed.value)
+        if (smaller) {
+          selectedSpeed.value = smaller.value
           lastTime = currentTime
           animationFrameId = requestAnimationFrame(animate)
           return
@@ -292,8 +288,8 @@ function animate(currentTime: number) {
       return
     }
 
-    currentNTau.value = newNTau
-    emitNTauUpdate(newNTau)
+    localNTau.value = newNTau
+    emit('update:currentNTau', newNTau)
     lastTime = currentTime
   }
 
@@ -302,245 +298,261 @@ function animate(currentTime: number) {
 
 function start() {
   if (isRunning.value) return
-  isRunning.value = true
+
+  const option = speedOptions.find(o => o.value === selectedSpeed.value)
+  if (option) {
+    const stopNTau = getStopNTau(option)
+    if (stopNTau <= localNTau.value + 1e-12) {
+      if (autoDownscale.value && stopOneTickBefore.value) {
+        const fitting = findFittingSpeed(selectedSpeed.value, localNTau.value)
+        if (fitting) {
+          selectedSpeed.value = fitting.value
+        } else {
+          // Reached the absolute smallest timescale; restart from 0
+          emit('reset')
+          return
+        }
+      } else {
+        // Restart from 0 when user hits Start at the end
+        localNTau.value = 0
+        emit('update:currentNTau', 0)
+      }
+    }
+  }
+
+  setRunning(true)
   lastTime = 0
-  emit('start')
   animationFrameId = requestAnimationFrame(animate)
 }
 
 function stop() {
-  isRunning.value = false
   if (animationFrameId !== null) {
     cancelAnimationFrame(animationFrameId)
     animationFrameId = null
   }
-  emit('stop')
+  if (isRunning.value) {
+    setRunning(false)
+  }
+}
+
+function togglePlayPause() {
+  if (isRunning.value) {
+    stop()
+  } else {
+    start()
+  }
+}
+
+function reset() {
+  stop()
+  localNTau.value = 0
+  selectedSpeed.value = pickDefaultSpeed()
+  emit('reset')
 }
 
 function step() {
-  const option = speedOptions.find(o => o.value === selectedSpeed.value)
-  if (!option) {
-    console.warn('step: no option found for', selectedSpeed.value)
-    return
-  }
+  if (isRunning.value) return
+  let option = speedOptions.find(o => o.value === selectedSpeed.value)
+  if (!option) return
 
-  // Calculate the stop point in n_tau
-  // For stepping, we always allow stepping up to 1 tick before horizon at current timescale
-  // (independent of the checkbox, which only affects continuous animation)
-  let stopNTau: number
-  if (option.value === '1min') {
-    stopNTau = 20
-  } else {
-    // Direct log calculation to avoid floating-point precision loss
-    const tauPerTick = option.secondsPerTick / props.tauToSeconds(1)
-    if (tauPerTick >= props.tauMax) {
-      console.warn('step: tauPerTick >= tauMax', tauPerTick, props.tauMax)
-      return
-    }
-    stopNTau = Math.log10(props.tauMax / tauPerTick)
-  }
-
-  // Check if we've already reached the stop point for this timescale
-  if (currentNTau.value >= stopNTau) {
-    // If auto-downscale is enabled, switch to smaller timescale and continue
+  let stopNTau = getStopNTau(option)
+  if (stopNTau <= localNTau.value + 1e-12) {
     if (autoDownscale.value) {
-      const smallerOption = getSmallerTimescale(selectedSpeed.value)
-      if (smallerOption) {
-        selectedSpeed.value = smallerOption.value
-        // Recursively call step with the new timescale
-        step()
+      const fitting = findFittingSpeed(selectedSpeed.value, localNTau.value)
+      if (fitting) {
+        selectedSpeed.value = fitting.value
+        option = fitting
+        stopNTau = getStopNTau(option)
+      } else {
         return
       }
+    } else {
+      return
     }
-    console.warn('step: already at stop point', currentNTau.value, '>=', stopNTau)
-    return
   }
 
-  // Calculate the n_tau delta for one tick of proper time
-  const nTauDelta = option.getNTauDelta()
+  const nTauDelta = computeNTauDelta(option, localNTau.value)
+  if (!Number.isFinite(nTauDelta) || nTauDelta <= 0) return
 
-  if (!isFinite(nTauDelta) || nTauDelta <= 0) {
-    console.warn('step: invalid nTauDelta', nTauDelta)
-    return
-  }
-
-  let newNTau = currentNTau.value + nTauDelta
-
-  // Clamp to stop point if we would overshoot
-  if (newNTau > stopNTau || !isFinite(newNTau)) {
+  let newNTau = localNTau.value + nTauDelta
+  if (newNTau > stopNTau || !Number.isFinite(newNTau)) {
     newNTau = stopNTau
   }
 
-  currentNTau.value = newNTau
-  emitNTauUpdate(newNTau)
+  localNTau.value = newNTau
+  emit('update:currentNTau', newNTau)
 }
 
-function onSliderInput(event: Event) {
-  const value = Number((event.target as HTMLInputElement).value)
-  const newTau = (value / 100) * props.tauMax
-  currentNTau.value = tauToNTau(newTau, props.tauMax)
-  emitNTauUpdate(currentNTau.value)
-}
-
-function skipToEnd() {
-  const option = speedOptions.find(o => o.value === selectedSpeed.value)
+function skipToNearHorizon() {
+  if (isRunning.value) stop()
+  let option = speedOptions.find(o => o.value === selectedSpeed.value)
   if (!option) return
 
-  let stopNTau: number
-
-  // Skip to End always stops exactly 1 tick of the selected timescale before horizon
-  if (option.value === '1min') {
-    // For "complete in 1min" mode, use a fixed margin
-    stopNTau = 20
-  } else {
-    // Calculate stop point as exactly 1 tick of proper time before horizon
-    // We compute directly in log space to avoid floating-point precision loss
-    // stopNTau = log10(tauMax / tauPerTick)
-    const tauPerTick = option.secondsPerTick / props.tauToSeconds(1)
-
-    if (tauPerTick >= props.tauMax) {
-      // The tick is larger than the entire simulation, can't skip meaningfully
+  let stopNTau = getStopNTau(option)
+  if (stopNTau <= localNTau.value + 1e-12) {
+    // Downscale one step so "Near Horizon" always advances closer
+    const fitting = findFittingSpeed(selectedSpeed.value, localNTau.value)
+    if (fitting) {
+      selectedSpeed.value = fitting.value
+      option = fitting
+      stopNTau = getStopNTau(option)
+    } else {
       return
     }
-
-    // Direct log calculation avoids precision loss from (tauMax - tiny) = tauMax
-    stopNTau = Math.log10(props.tauMax / tauPerTick)
   }
 
-  // Only update if moving forward
-  if (stopNTau > currentNTau.value) {
-    currentNTau.value = stopNTau
-    emitNTauUpdate(currentNTau.value)
+  if (stopNTau > localNTau.value) {
+    localNTau.value = stopNTau
+    emit('update:currentNTau', stopNTau)
   }
-  emit('skipToEnd')
 }
 
-function skipToTau199() {
-  const nTau199 = 1999
-
-  // Only update if moving forward
-  if (nTau199 > currentNTau.value) {
-    currentNTau.value = nTau199
-    emitNTauUpdate(nTau199)
-  }
+function onLogSliderInput(event: Event) {
+  if (isRunning.value) stop()
+  const newNTau = Number((event.target as HTMLInputElement).value)
+  localNTau.value = Math.max(0, newNTau)
+  emit('update:currentNTau', localNTau.value)
 }
 
 onUnmounted(() => {
   stop()
 })
+
+defineExpose({
+  togglePlayPause,
+  reset,
+})
 </script>
 
 <template>
   <div class="space-y-4">
-    <!-- Progress Slider -->
-    <div class="flex flex-col gap-1.5">
-      <label class="flex justify-between items-center text-xs">
-        <span class="text-gray-400">Progress</span>
-        <span class="font-mono text-blue-400">{{ progress.toFixed(1) }}%</span>
-      </label>
+    <!-- Transport Buttons -->
+    <div class="grid grid-cols-2 gap-2">
+      <button
+        type="button"
+        @click="togglePlayPause"
+        :class="[
+          'col-span-2 flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-all cursor-pointer',
+          isRunning
+            ? 'bg-amber-500/20 text-amber-300 border-amber-400/40 hover:bg-amber-500/30 shadow-[0_0_14px_rgba(251,191,36,0.15)]'
+            : 'bg-blue-500/25 text-blue-200 border-blue-400/40 hover:bg-blue-500/35 shadow-[0_0_14px_rgba(96,165,250,0.18)]'
+        ]"
+      >
+        <svg v-if="!isRunning" class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+          <path d="M8 5v14l11-7z" />
+        </svg>
+        <svg v-else class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+          <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+        </svg>
+        <span>{{ isRunning ? 'Pause' : localNTau > 0 ? 'Resume' : 'Start Infall' }}</span>
+      </button>
+
+      <button
+        type="button"
+        @click="step"
+        :disabled="isRunning"
+        title="Advance by one tick"
+        class="flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white/[0.04] text-emerald-300 border border-white/10 rounded-lg hover:bg-emerald-500/15 hover:border-emerald-400/30 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 4l10 8-10 8V4zm14 1v14" />
+        </svg>
+        <span>Step</span>
+      </button>
+
+      <button
+        type="button"
+        @click="skipToNearHorizon"
+        title="Jump to 1 tick before horizon at current timescale"
+        class="flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white/[0.04] text-purple-300 border border-white/10 rounded-lg hover:bg-purple-500/15 hover:border-purple-400/30 transition-colors cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 5l7 7-7 7M5 5l7 7-7 7" />
+        </svg>
+        <span>Skip</span>
+      </button>
+
+      <button
+        type="button"
+        @click="reset"
+        title="Reset simulation, speed, and zoom (R)"
+        class="col-span-2 flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white/[0.04] text-gray-300 border border-white/10 rounded-lg hover:bg-rose-500/15 hover:text-rose-200 hover:border-rose-400/30 transition-colors cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M5.64 18.36A9 9 0 0020 12M18.36 5.64A9 9 0 004 12" />
+        </svg>
+        <span>Reset Simulation</span>
+      </button>
+    </div>
+
+    <!-- Logarithmic Scrubber (n_tau) -->
+    <div class="flex flex-col gap-1.5 pt-1">
+      <div class="flex justify-between items-center text-xs">
+        <span class="text-gray-400">Horizon Approach (n<sub>τ</sub>)</span>
+        <span class="font-mono text-purple-300 tabular-nums">{{ localNTau.toFixed(3) }}</span>
+      </div>
       <input
-        :value="progress"
-        @input="onSliderInput"
+        :value="localNTau"
+        @input="onLogSliderInput"
         type="range"
         min="0"
-        max="100"
-        step="0.1"
-        class="w-full h-1 bg-white/10 appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:bg-blue-400 [&::-webkit-slider-thumb]:rounded-full [&::-moz-range-thumb]:w-3 [&::-moz-range-thumb]:h-3 [&::-moz-range-thumb]:bg-blue-400 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0"
+        :max="maxScrubNTau"
+        step="0.01"
+        class="cosmic-slider purple-thumb w-full"
       />
-      <!-- Tau values below slider -->
-      <div class="flex justify-between text-[10px] font-mono text-gray-600 pt-1">
-        <span>0</span>
-        <span class="text-blue-400">{{ currentTauComputed.toFixed(4) }}</span>
-        <span>{{ tauMax.toFixed(1) }}</span>
+      <!-- Linear progress bar + time readouts -->
+      <div class="h-1 w-full bg-white/[0.06] rounded-full overflow-hidden mt-0.5">
+        <div
+          class="h-full bg-gradient-to-r from-blue-500 to-purple-400 transition-[width] duration-75"
+          :style="{ width: `${progress}%` }"
+        ></div>
       </div>
-      <!-- Time values (seconds/minutes/hours/days) -->
-      <div class="flex justify-between text-[10px] font-mono text-gray-500">
-        <span>0s</span>
-        <span class="text-blue-300">{{ currentTimeFormatted }}</span>
+      <div class="flex justify-between text-[10px] font-mono text-gray-500 tabular-nums">
+        <span>0 s</span>
+        <span class="text-blue-300">{{ currentTimeFormatted }} ({{ progress.toFixed(2) }}%)</span>
         <span>{{ maxTimeFormatted }}</span>
-      </div>
-      <!-- n_tau indicator (logarithmic time coordinate) -->
-      <div class="flex justify-between text-[10px] font-mono text-gray-600">
-        <span>n_τ = 0</span>
-        <span class="text-purple-400">n_τ = {{ currentNTau.toFixed(4) }}</span>
-        <span>n_τ → 200 (∞)</span>
       </div>
     </div>
 
     <!-- Speed Selector -->
     <div class="flex flex-col gap-1.5">
-      <label class="text-xs text-gray-400">Speed</label>
+      <label class="flex justify-between items-center text-xs">
+        <span class="text-gray-400">Tick Timescale</span>
+        <span v-if="autoDownscale" class="text-[10px] text-emerald-400/80 font-mono">auto</span>
+      </label>
       <select
         v-model="selectedSpeed"
         :disabled="isRunning"
-        class="w-full px-2.5 py-1.5 bg-white/5 border border-white/10 text-gray-200 text-xs focus:outline-none focus:border-blue-400/50 disabled:opacity-50 disabled:cursor-not-allowed"
+        class="w-full px-2.5 py-1.5 bg-[#121526] border border-white/10 rounded-lg text-gray-200 text-xs font-mono focus:outline-none focus:border-blue-400/50 disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        <option v-for="option in speedOptions" :key="option.value" :value="option.value">
+        <option v-for="option in speedOptions" :key="option.value" :value="option.value" class="bg-[#0f1120] text-gray-200">
           {{ option.label }}
         </option>
       </select>
-      <span v-if="speedReference" class="text-[10px] text-gray-500">{{ speedReference }}</span>
+      <span v-if="speedReference" class="text-[11px] text-gray-500 leading-snug">{{ speedReference }}</span>
     </div>
 
-    <!-- Control Buttons -->
-    <div class="flex gap-2">
-      <button
-        v-if="!isRunning"
-        @click="start"
-        class="flex-1 px-3 py-1.5 text-xs font-medium bg-blue-500/20 text-blue-400 border border-blue-500/30 rounded hover:bg-blue-500/30 transition-colors"
-      >
-        Start
-      </button>
-      <button
-        v-if="isRunning"
-        @click="stop"
-        class="flex-1 px-3 py-1.5 text-xs font-medium bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded hover:bg-amber-500/30 transition-colors"
-      >
-        Stop
-      </button>
-      <button
-        @click="skipToTau199"
-        :disabled="isRunning"
-        class="flex-1 px-3 py-1.5 text-xs font-medium bg-orange-500/20 text-orange-400 border border-orange-500/30 rounded hover:bg-orange-500/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-      >
-        τ = 199
-      </button>
-      <button
-        @click="skipToEnd"
-        :disabled="isRunning"
-        class="flex-1 px-3 py-1.5 text-xs font-medium bg-purple-500/20 text-purple-400 border border-purple-500/30 rounded hover:bg-purple-500/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-      >
-        Skip to End
-      </button>
-      <button
-        @click="step"
-        :disabled="isRunning"
-        class="flex-1 px-3 py-1.5 text-xs font-medium bg-green-500/20 text-green-400 border border-green-500/30 rounded hover:bg-green-500/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-      >
-        Step
-      </button>
+    <!-- Options -->
+    <div class="space-y-2 pt-1">
+      <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer select-none">
+        <input
+          v-model="stopOneTickBefore"
+          type="checkbox"
+          :disabled="isRunning || autoDownscale"
+          class="w-3.5 h-3.5 rounded accent-blue-500 bg-white/5 border-white/10 disabled:opacity-50 cursor-pointer"
+        />
+        <span>Stop 1 tick before horizon</span>
+      </label>
+
+      <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer select-none">
+        <input
+          v-model="autoDownscale"
+          type="checkbox"
+          :disabled="isRunning"
+          class="w-3.5 h-3.5 rounded accent-blue-500 bg-white/5 border-white/10 disabled:opacity-50 cursor-pointer"
+        />
+        <span>Auto-downscale near horizon</span>
+      </label>
     </div>
-
-    <!-- Stop One Tick Before Checkbox -->
-    <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
-      <input
-        v-model="stopOneTickBefore"
-        type="checkbox"
-        :disabled="isRunning || autoDownscale"
-        class="w-3 h-3 bg-white/5 border border-white/10 rounded focus:outline-none focus:border-blue-400/50 disabled:opacity-50 disabled:cursor-not-allowed"
-      />
-      <span>Stop 1 tick before horizon</span>
-    </label>
-
-    <!-- Auto-downscale Checkbox -->
-    <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
-      <input
-        v-model="autoDownscale"
-        type="checkbox"
-        :disabled="isRunning"
-        class="w-3 h-3 bg-white/5 border border-white/10 rounded focus:outline-none focus:border-blue-400/50 disabled:opacity-50 disabled:cursor-not-allowed"
-      />
-      <span>Auto-switch to smaller timescale at stop point</span>
-    </label>
   </div>
 </template>

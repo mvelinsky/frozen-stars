@@ -4,91 +4,70 @@ import { createUnits } from '../engine/units'
 
 const props = defineProps<{
   solarMass: number
-  n: number  // Logarithmic distance coordinate from engine
+  n: number
 }>()
-
-// Calculate distance to horizon
-// n = -log10((r - rs) / rs)
-// r/rs = 1 + 10^(-n)
-// distance to horizon = (r - rs) = rs * 10^(-n)
 
 const units = computed(() => createUnits(props.solarMass))
 
-const distanceToHorizon = computed(() => {
-  const rs_km = units.value.distanceToKm(1)  // rs in km
-  const rs_meters = rs_km * 1000  // convert to meters
-  return rs_meters * Math.pow(10, -props.n)
-})
+const formattedDistance = computed(() => {
+  if (!Number.isFinite(props.n)) return '0 m (at horizon)'
 
-function formatDistance(meters: number): string {
-  if (meters <= 0) return '0 m (at horizon)'
-
+  const rsMeters = units.value.distanceToKm(1) * 1000
+  const logMeters = Math.log10(rsMeters) - props.n
   const planckLength = 1.616e-35
+  const logPlancks = logMeters - Math.log10(planckLength)
+
+  // Handle extreme sub-Planck values without floating-point underflow
+  if (logPlancks < -20) {
+    return `10^${logPlancks.toFixed(1)} ℓ_P (vastly sub-Planck)`
+  }
+
+  const meters = Math.pow(10, logMeters)
   const plancks = meters / planckLength
 
-  // Sub-Planck scales (probably unphysical)
-  if (plancks < 1e-20) {
-    return `${plancks.toExponential(2)} lP (vastly sub-Planck)`
-  }
   if (plancks < 0.01) {
-    return `${plancks.toExponential(2)} lP (sub-Planck)`
+    return `${plancks.toExponential(2)} ℓ_P (sub-Planck)`
   }
   if (plancks < 1) {
-    return `${plancks.toFixed(3)} lP (sub-Planck)`
+    return `${plancks.toFixed(3)} ℓ_P (sub-Planck)`
   }
-
-  // Planck to super-Planck (up to ~femtometer scale, since 1e20 lP ≈ 1.6 fm)
   if (plancks < 10) {
-    return `${plancks.toFixed(2)} Planck-lengths (quantum gravity scale)`
+    return `${plancks.toFixed(2)} ℓ_P (quantum gravity scale)`
   }
   if (plancks < 1e3) {
-    return `${plancks.toFixed(1)} Planck-lengths (string theory scale)`
+    return `${plancks.toFixed(1)} ℓ_P (string scale)`
   }
   if (plancks < 1e6) {
-    // ~1.6e-32 to 1.6e-29 m - grand unification energy scale
-    return `${(plancks / 1e3).toFixed(2)} thousand Planck-lengths (GUT scale)`
+    return `${(plancks / 1e3).toFixed(2)}k ℓ_P (GUT scale)`
   }
   if (plancks < 1e9) {
-    // ~1.6e-29 to 1.6e-26 m - 10 trillion times smaller than a proton
-    return `${(plancks / 1e6).toFixed(2)} million Planck-lengths (10 trillion× smaller than proton)`
+    return `${(plancks / 1e6).toFixed(2)}M ℓ_P (10 trillion× smaller than proton)`
   }
   if (plancks < 1e12) {
-    // ~1.6e-26 to 1.6e-23 m - 10 billion times smaller than a proton
-    return `${(plancks / 1e9).toFixed(2)} billion Planck-lengths (10 billion× smaller than proton)`
+    return `${(plancks / 1e9).toFixed(2)}B ℓ_P (10 billion× smaller than proton)`
   }
   if (plancks < 1e15) {
-    // ~1.6e-23 to 1.6e-20 m - approaching electroweak scale
-    return `${(plancks / 1e12).toFixed(2)} trillion Planck-lengths (10,000× smaller than a proton)`
+    return `${(plancks / 1e12).toFixed(2)}T ℓ_P (10,000× smaller than proton)`
   }
   if (plancks < 1e18) {
-    // ~1.6e-20 to 1.6e-17 m - electroweak/W boson wavelength scale
-    return `${(plancks / 1e15).toFixed(2)} quadrillion Planck-lengths (electroweak scale)`
+    return `${(plancks / 1e15).toFixed(2)}Q ℓ_P (electroweak scale)`
   }
 
-  // Subatomic scale (attometer and above - now we have enough precision)
   if (meters < 1e-18) return `${(meters * 1e18).toFixed(2)} am (subatomic)`
   if (meters < 1e-15) return `${(meters * 1e15).toFixed(2)} fm (nuclear scale)`
-
-  // Atomic scale
   if (meters < 1e-10) return `${(meters * 1e12).toFixed(2)} pm (atomic scale)`
   if (meters < 1e-9) return `${(meters * 1e9).toFixed(2)} nm (molecular)`
-
-  // Microscopic
   if (meters < 1e-6) return `${(meters * 1e6).toFixed(2)} μm (cellular)`
   if (meters < 1e-3) return `${(meters * 1e3).toFixed(2)} mm (microscopic)`
-
-  // Human scale
   if (meters < 1) return `${(meters * 100).toFixed(2)} cm`
   if (meters < 1000) return `${meters.toFixed(2)} m`
   if (meters < 100000) return `${(meters / 1000).toFixed(2)} km`
 
-  // Planetary scale
   const earthRadius = 6.371e6
   if (meters < earthRadius * 100) {
     return `${(meters / earthRadius).toFixed(2)} Earth radii`
   }
 
-  // Solar system scale
   const AU = 1.496e11
   if (meters < AU) {
     return `${(meters / 1e9).toFixed(2)} Gm (${(meters / earthRadius).toFixed(0)}× Earth)`
@@ -100,13 +79,11 @@ function formatDistance(meters: number): string {
     return `${(meters / AU).toFixed(1)} AU (solar system)`
   }
 
-  // Interstellar scale
   const lightYear = 9.461e15
   if (meters < lightYear * 1000) {
     return `${(meters / lightYear).toFixed(2)} light-years`
   }
 
-  // Galactic scale
   const parsec = 3.086e16
   if (meters < parsec * 1000) {
     return `${(meters / parsec).toFixed(2)} parsecs`
@@ -114,15 +91,14 @@ function formatDistance(meters: number): string {
   if (meters < parsec * 1e6) {
     return `${(meters / parsec / 1000).toFixed(2)} kpc (galactic)`
   }
-
-  // Cosmic scale
   if (meters < parsec * 1e9) {
     return `${(meters / parsec / 1e6).toFixed(2)} Mpc (cosmic)`
   }
 
   return `${(meters / lightYear).toExponential(2)} ly (cosmological)`
-}</script>
+})
+</script>
 
 <template>
-  <span class="text-gray-400">{{ formatDistance(distanceToHorizon) }}</span>
+  <span class="font-mono text-gray-300 tabular-nums">{{ formattedDistance }}</span>
 </template>

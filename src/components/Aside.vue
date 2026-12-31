@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
-import { BlackHoleEngine } from '../engine/BlackHoleEngine'
-import { createUnits } from '../engine/units'
+import { ref } from 'vue'
 import Controls from './Controls.vue'
 import SimulationControls from './SimulationControls.vue'
 
-const props = defineProps<{
+defineProps<{
   mass: number
   nFaller: number
   nObserver: number
-  currentNTau: number  // Logarithmic time coordinate
+  currentNTau: number
   physicsEngine: 'dramatic' | 'advanced'
+  isRunning: boolean
+  tauMax: number
+  tauToSeconds: (tau: number) => number
+  resetCounter: number
 }>()
 
 const emit = defineEmits<{
@@ -19,103 +21,54 @@ const emit = defineEmits<{
   'update:nObserver': [value: number]
   'update:currentNTau': [value: number]
   'update:physicsEngine': [value: 'dramatic' | 'advanced']
+  'update:isRunning': [value: boolean]
+  'reset': []
 }>()
 
-// Local ref for physics engine switch (synced with prop)
-const localPhysicsEngine = ref<'dramatic' | 'advanced'>(props.physicsEngine)
+const simControlsRef = ref<InstanceType<typeof SimulationControls> | null>(null)
 
-watch(() => props.physicsEngine, (value) => {
-  localPhysicsEngine.value = value
-})
-
-watch(localPhysicsEngine, (value) => {
-  emit('update:physicsEngine', value)
-})
-
-// Engine instance
-const engine = ref<BlackHoleEngine>(new BlackHoleEngine({
-  nFaller: props.nFaller,
-  nObserver: props.nObserver,
-}))
-
-// Get tauMax from engine
-const tauMax = computed(() => engine.value.tauMax)
-
-// Get units for time conversion
-const units = computed(() => createUnits(props.mass))
-
-// Compute linear tau from n_tau for display purposes
-const currentTau = computed(() => engine.value.nTauToTau(props.currentNTau))
-
-// Recreate engine when config changes
-watch([() => props.nFaller, () => props.nObserver], () => {
-  engine.value = new BlackHoleEngine({
-    nFaller: props.nFaller,
-    nObserver: props.nObserver,
-  })
-})
-
-function updateMass(value: number) {
-  emit('update:mass', value)
-}
-
-function updateFaller(value: number) {
-  emit('update:nFaller', value)
-}
-
-function updateObserver(value: number) {
-  emit('update:nObserver', value)
-}
-
-function updateCurrentNTau(value: number) {
-  emit('update:currentNTau', value)
-}
-
-function startSimulation() {
-  // TODO: start animation
-}
-
-function stopSimulation() {
-  // TODO: stop animation
-}
-
-// Reset currentNTau when engine is recreated
-watch([() => props.nFaller, () => props.nObserver], () => {
-  engine.value = new BlackHoleEngine({
-    nFaller: props.nFaller,
-    nObserver: props.nObserver,
-  })
-  emit('update:currentNTau', 0)
+defineExpose({
+  togglePlayPause: () => simControlsRef.value?.togglePlayPause(),
 })
 </script>
 
 <template>
-  <div class="w-80 h-full bg-[#0f0f18] border-r border-white/5 flex flex-col">
+  <aside class="w-80 flex-none h-full bg-[#0b0d17] border-r border-white/[0.08] flex flex-col">
     <!-- Header -->
-    <header class="px-5 py-4 border-b border-white/5">
-      <h1 class="text-sm font-medium tracking-tight">Black Hole Frozen Star</h1>
+    <header class="px-5 py-4 border-b border-white/[0.08]">
+      <div class="flex items-center gap-2.5">
+        <div class="w-6 h-6 rounded-full bg-black border border-amber-400/50 shadow-[0_0_12px_rgba(251,191,36,0.35)] flex items-center justify-center">
+          <div class="w-2.5 h-2.5 rounded-full bg-black ring-1 ring-amber-300/60"></div>
+        </div>
+        <div>
+          <h1 class="text-sm font-semibold tracking-tight text-white">Frozen Stars</h1>
+          <p class="text-[11px] text-gray-500">Schwarzschild Horizon Simulator</p>
+        </div>
+      </div>
 
       <!-- Physics Engine Switch -->
-      <div class="mt-3 flex items-center gap-2">
-        <span class="text-xs text-gray-500 uppercase tracking-wide">Physics</span>
-        <div class="flex-1 flex bg-[#1a1a24] rounded-md p-0.5">
+      <div class="mt-3.5 flex items-center gap-2">
+        <span class="text-[10px] text-gray-500 uppercase tracking-widest font-medium">Engine</span>
+        <div class="flex-1 flex bg-white/[0.04] border border-white/[0.06] rounded-lg p-0.5">
           <button
-            @click="localPhysicsEngine = 'dramatic'"
+            type="button"
+            @click="emit('update:physicsEngine', 'dramatic')"
             :class="[
-              'flex-1 py-1 text-xs rounded transition-all',
-              localPhysicsEngine === 'dramatic'
-                ? 'bg-blue-500 text-white'
+              'flex-1 py-1 text-xs font-medium rounded-md transition-all cursor-pointer',
+              physicsEngine === 'dramatic'
+                ? 'bg-blue-500/90 text-white shadow-sm'
                 : 'text-gray-400 hover:text-gray-200'
             ]"
           >
             Dramatic
           </button>
           <button
-            @click="localPhysicsEngine = 'advanced'"
+            type="button"
+            @click="emit('update:physicsEngine', 'advanced')"
             :class="[
-              'flex-1 py-1 text-xs rounded transition-all',
-              localPhysicsEngine === 'advanced'
-                ? 'bg-blue-500 text-white'
+              'flex-1 py-1 text-xs font-medium rounded-md transition-all cursor-pointer',
+              physicsEngine === 'advanced'
+                ? 'bg-purple-500/90 text-white shadow-sm'
                 : 'text-gray-400 hover:text-gray-200'
             ]"
           >
@@ -127,29 +80,33 @@ watch([() => props.nFaller, () => props.nObserver], () => {
 
     <!-- Scrollable content -->
     <div class="flex-1 overflow-y-auto">
+      <!-- Simulation Section (placed at top for immediate access) -->
+      <div class="px-5 py-4 border-b border-white/[0.08]">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-[11px] font-semibold text-gray-400 uppercase tracking-[0.14em]">Simulation</h2>
+          <span class="text-[10px] text-gray-600 font-mono">Space · R</span>
+        </div>
+        <SimulationControls
+          ref="simControlsRef"
+          :tau-max="tauMax"
+          :current-n-tau="currentNTau"
+          :tau-to-seconds="tauToSeconds"
+          :reset-counter="resetCounter"
+          @update:current-n-tau="emit('update:currentNTau', $event)"
+          @update:is-running="emit('update:isRunning', $event)"
+          @reset="emit('reset')"
+        />
+      </div>
+
+      <!-- Parameters Section -->
       <Controls
         :mass="mass"
         :n-faller="nFaller"
         :n-observer="nObserver"
-        @update:mass="updateMass"
-        @update:n-faller="updateFaller"
-        @update:n-observer="updateObserver"
+        @update:mass="emit('update:mass', $event)"
+        @update:n-faller="emit('update:nFaller', $event)"
+        @update:n-observer="emit('update:nObserver', $event)"
       />
-
-      <!-- Simulation Section -->
-      <div class="px-5 pb-5 border-t border-white/5">
-        <div class="pt-4">
-          <h2 class="text-[12px] font-medium text-gray-400 mb-3 uppercase tracking-widest">Simulation</h2>
-          <SimulationControls
-            :tau-max="tauMax"
-            :current-tau="currentTau"
-            :tau-to-seconds="units.tauToSeconds"
-            @update:current-n-tau="updateCurrentNTau"
-            @start="startSimulation"
-            @stop="stopSimulation"
-          />
-        </div>
-      </div>
     </div>
-  </div>
+  </aside>
 </template>
