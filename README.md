@@ -1,20 +1,18 @@
-# Frozen Stars — Black Hole Horizon Simulator
+# Frozen Stars
 
-An interactive General Relativity visualization exploring the stark contrast between an infalling object's proper time and a distant stationary observer's clock near a Schwarzschild black hole.
+Interactive Schwarzschild black hole simulation comparing an infalling object's proper time against a distant stationary observer's clock.
 
-**Live demo:** [https://mvelinsky.github.io/frozen-stars/](https://mvelinsky.github.io/frozen-stars/)
+**Live site:** https://mvelinsky.github.io/frozen-stars/
 
-## Features
+## Overview
 
-- **Dual Reference Frames:** Compare the faller's proper time ($\tau$) against a stationary external observer's proper time as the faller approaches $r = r_s$.
-- **Logarithmic Horizon Coordinate ($n$):** Uses $n = -\log_{10}((r - r_s)/r_s)$ to explore scales from astronomical distances down to Planck lengths ($\ell_P$) and beyond without floating-point underflow.
-- **Two Physics Engines:**
-  - **Dramatic:** Simplified scaling approximation ($t \sim 10^n$) that exaggerates observer time dilation early in the fall for visual intuition.
-  - **Advanced:** Exact radial Schwarzschild geodesics via cycloid parameterization with asymptotic near-horizon extrapolation ($t \sim \ln(10)\cdot n$).
-- **Interactive Controls:** Play/Pause (`Space`), Step, Skip, Reset (`R`), logarithmic approach scrubber ($n_\tau$), automatic timescale downscaling down to $10^{-81}\,\text{s/tick}$, and black hole mass presets (`10 M☉`, `Sgr A*`, `M87*`).
-- **Relativistic Canvas Visualization:** Smooth logarithmic autozoom across 80+ orders of magnitude, redshift/tidal glow on the faller, dynamic physical scale bar, and an offscreen observer indicator expressed in the active zoom scale's units.
+- **Two reference frames** — tracks the faller's finite proper time ($\tau$) alongside a stationary external observer's clock as $r \to r_s$.
+- **Logarithmic horizon coordinate** — uses $n = -\log_{10}((r - r_s)/r_s)$ to stay numerically exact from astronomical distances down to sub-Planck scales.
+- **Two physics engines** — switch between **Dramatic** ($t \sim 10^n$, exaggerating time dilation early in the fall) and **Advanced** (exact radial Schwarzschild geodesics via cycloid parameterization, where $t \sim \ln(10)\cdot n$).
+- **Playback and scrubbing** — run, pause (`Space`), step, skip to the horizon margin, reset (`R`), or scrub directly along $n_\tau$ with automatic timescale downscaling down to $10^{-81}\,\text{s/tick}$.
+- **Zoomable canvas** — autozooms smoothly across 80+ orders of magnitude, shifts the faller's glow with redshift, shows offscreen observer distance in the active zoom scale's units, and resolves a $1\,\ell_P$ stretched horizon layer at Planck scale.
 
-## Local Development
+## Development
 
 ```bash
 npm install
@@ -27,6 +25,4 @@ Build for production:
 npm run build
 ```
 
-## Deployment
-
-Pushes to `main` automatically build and deploy to GitHub Pages via [.github/workflows/deploy.yml](.github/workflows/deploy.yml).
+Pushes to `main` build and deploy automatically to GitHub Pages via [.github/workflows/deploy.yml](.github/workflows/deploy.yml).
